@@ -43,6 +43,7 @@
           {
             "group": "CLI Reference",
             "pages": [
+              "cli/proof",
               "cli/ingest",
               "cli/compile",
               "cli/rm",
@@ -52,6 +53,8 @@
               "cli/lint-eval",
               "cli/export",
               "cli/import",
+              "cli/scale",
+              "cli/project",
               {
                 "group": "Configurable Lifecycle Profiles",
                 "expanded": false,

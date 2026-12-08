@@ -30,6 +30,7 @@ import {
 } from "./embedding-provider.js";
 import { embeddingsDisabled } from "./embeddings-config.js";
 import { resolveConverseSettings } from "../providers/converse.js";
+import { compilerModelScope, CompilerOperationError } from "../sdk/compiler-model-scope.js";
 
 /** Thrown when the active provider has no usable credentials. */
 export class ProviderUnavailableError extends Error {
@@ -65,6 +66,7 @@ const PROVIDER_KEY_VARS: Record<string, string | readonly string[] | null> = {
   minimax: "MINIMAX_API_KEY",
   orcarouter: "ORCAROUTER_API_KEY",
   runcrate: "RUNCRATE_API_KEY",
+  morse: "MORSE_API_KEY",
   copilot: "GITHUB_TOKEN",
   atlascloud: ATLASCLOUD_API_KEY_ENV_VARS,
 };
@@ -112,10 +114,12 @@ export function ensureCompileProviderAvailable(refreshEmbeddings = true): void {
 }
 
 /** Chat providers whose own embedding call always fails, so embeddings need a separate backend. */
-const EMBEDDING_INCAPABLE_CHAT_PROVIDERS: readonly string[] = ["codex-agent", "converse", "runcrate"];
+const EMBEDDING_INCAPABLE_CHAT_PROVIDERS: readonly string[] = ["codex-agent", "converse", "runcrate", "morse"];
 
 /** Validate the provider capabilities required by one entry point. */
 function ensureRequiredProvidersAvailable(requireEmbeddings: boolean): void {
+  const scope = compilerModelScope();
+  if (scope) return scope.refuse(new CompilerOperationError("operation_active"));
   if (requireEmbeddings) ensureEmbeddingProviderAvailable();
   const provider = normalizeProviderName(process.env.LLMWIKI_PROVIDER ?? DEFAULT_PROVIDER);
 

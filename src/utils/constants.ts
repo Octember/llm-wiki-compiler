@@ -102,6 +102,7 @@ export const SUPPORTED_PROVIDER_INPUTS = [
   "atlas-cloud",
   "atlas",
   "runcrate",
+  "morse",
 ] as const;
 
 /** Normalize accepted LLMWIKI_PROVIDER aliases to provider implementation names. */
@@ -136,6 +137,9 @@ export const PROVIDER_MODELS: Record<string, string> = {
   // compile's extraction pass needs tool calls, so the default is an open model
   // that advertises `tools`.
   runcrate: "Qwen/Qwen3-235B-A22B-Instruct-2507",
+  // Morse's catalogue includes uncensored open-weight models; compile's
+  // extraction pass needs tool calls, and this default supports them.
+  morse: "z-ai/glm-5.3-flash-uncensored",
 };
 
 /** Default Ollama API base URL. */
@@ -155,6 +159,9 @@ export const ATLASCLOUD_BASE_URL_ENV_VARS = ["ATLASCLOUD_BASE_URL", "ATLAS_CLOUD
 
 /** Runcrate OpenAI-compatible API base URL. */
 export const RUNCRATE_BASE_URL = "https://api.runcrate.ai/v1";
+
+/** Morse OpenAI-compatible API base URL. */
+export const MORSE_BASE_URL = "https://inference.trymorse.ai/v1";
 
 /**
  * Default request timeout for cloud OpenAI-compatible providers (10 minutes).
@@ -193,7 +200,7 @@ export const LOCK_FILE = ".llmwiki/lock";
  * Resource cap on the lock leaf (`.llmwiki/lock`). The leaf holds ONLY a decimal
  * `process.pid` (a handful of bytes), so 64 bytes is far above any legitimate
  * content yet bounds the read. `.llmwiki` is local/sync-controllable, so a planted
- * symlinked or oversized leaf would otherwise let {@link isLockStale}'s read slurp
+ * symlinked or oversized leaf would otherwise let {@link lockHolderState}'s read slurp
  * an unbounded symlink target into memory before parsing — a PID-parse oracle + a
  * local DoS. The hardened reader caps the read at this bound and treats an oversized
  * (or non-regular / symlinked) leaf as unreadable → stale.
@@ -598,6 +605,9 @@ export const ENV_VIEW_PORT = "LLMWIKI_VIEW_PORT";
  * also enforced on the write path so the store can never grow past the read ceiling
  * into an unreadable-yet-writable (bricked) state.
  */
+/** One authoritative binary embedding container; older JSON remains an untouched migration backup. */
+export const EMBEDDINGS_BINARY_FILE = ".llmwiki/embeddings.bin";
+
 export const MAX_EMBEDDING_STORE_BYTES = 64 * 1024 * 1024; // 64 MiB
 
 /**

@@ -6,7 +6,9 @@
  * markdown file with YAML frontmatter in the sources/ directory.
  *
  * Source type is persisted in frontmatter under the `sourceType` key for
- * downstream tooling and human readers.
+ * downstream tooling and human readers. URL sources also record a `retrieval`
+ * block (final URL after redirects, media type, extractor); `source` stays the
+ * requested URL.
  *
  * ONE BODY PER ENTRY, TWO PROJECT STEPS. {@link ingestSourceWith} and
  * {@link ingestTextSourceWith} decide over {@link IngestProjectSteps}: the gated
@@ -27,12 +29,13 @@ import { appendLog } from "../utils/activity-log.js";
 import { MAX_SOURCE_CHARS, MIN_SOURCE_CHARS, SOURCES_DIR, IMAGE_EXTENSIONS, TRANSCRIPT_EXTENSIONS, resolveMaxSourceChars } from "../utils/constants.js";
 import * as output from "../utils/output.js";
 import { verbose } from "../utils/output.js";
-import ingestWeb from "../ingest/web.js";
+import ingestWeb, { type WebRetrievalRecord } from "../ingest/web.js";
 import ingestFile from "../ingest/file.js";
 import ingestPdf from "../ingest/pdf.js";
 import ingestImage from "../ingest/image.js";
 import ingestTranscript, { isYoutubeUrl } from "../ingest/transcript.js";
 import type { IngestResult, SourceType } from "../utils/types.js";
+import { assertScaleReady } from "../scale/gate.js";
 
 /** Check whether a source string looks like a URL. */
 function isUrl(source: string): boolean {
@@ -230,6 +233,7 @@ export function buildDocument(
   source: string,
   result: TruncateResult,
   sourceType?: SourceType,
+  retrieval?: WebRetrievalRecord,
 ): string {
   const meta: Record<string, unknown> = {
     title,
@@ -243,6 +247,9 @@ export function buildDocument(
     meta.truncated = true;
     meta.originalChars = result.originalChars;
   }
+  if (retrieval !== undefined) {
+    meta.retrieval = retrieval;
+  }
   const frontmatter = buildFrontmatter(meta);
 
   return `${frontmatter}\n\n${result.content}\n`;
@@ -252,10 +259,12 @@ export function buildDocument(
 async function fetchContent(
   source: string,
   sourceType: SourceType,
-): Promise<{ title: string; content: string }> {
+): Promise<{ title: string; content: string; retrieval?: WebRetrievalRecord }> {
   switch (sourceType) {
-    case "web":
-      return ingestWeb(source);
+    case "web": {
+      const { title, content, meta } = await ingestWeb(source);
+      return { title, content, retrieval: meta.retrieval };
+    }
     case "pdf":
       return ingestPdf(source);
     case "image":
@@ -289,8 +298,14 @@ async function journalIngest(
   });
 }
 
-/** The two project steps one ingest takes, in order. No member takes a project root. */
+/** The project steps one ingest takes, in order. No member takes a project root. */
 export interface IngestProjectSteps {
+  /**
+   * Optional EARLY refusal, run before any detection, fetch or provider call,
+   * when the project is already blocked by an expected-scale transition. Not
+   * authoritative: the gated save rechecks under the project lock.
+   */
+  assertReady?(): Promise<void>;
   /** Save the document under the project gate; resolves to where it landed and whether bytes changed. */
   save(title: string, document: string, source: string): ReturnType<typeof saveSourceUnderProjectGate>;
   /** Journal one real write; never asked for an unchanged re-ingest. */
@@ -300,6 +315,7 @@ export interface IngestProjectSteps {
 /** LOCAL DISK. The incumbent gated save and journal append for `root`, each called when asked. */
 function localIngestSteps(root: string): IngestProjectSteps {
   return {
+    assertReady: () => assertScaleReady(root),
     save: (title, document, source) => saveSourceUnderProjectGate(root, title, document, source),
     journal: (title, source, savedPath, charCount) => journalIngest(root, title, source, savedPath, charCount),
   };
@@ -359,16 +375,17 @@ export async function ingestSource(root: string, source: string): Promise<Ingest
 
 /** {@link ingestSource} over {@link IngestProjectSteps}: THE ONE BODY. Detect, fetch, limit, document, then save and journal. */
 export async function ingestSourceWith(steps: IngestProjectSteps, source: string): Promise<IngestResult> {
+  await steps.assertReady?.();
   const sourceType = await detectSourceType(source);
   output.status("*", output.info(`Ingesting [${sourceType}]: ${source}`));
   verbose(`source type: ${sourceType}`);
 
-  const { title, content } = await fetchContent(source, sourceType);
+  const { title, content, retrieval } = await fetchContent(source, sourceType);
   verbose(`fetched: ${content.length} chars`);
 
   const result = enforceCharLimit(content);
   enforceMinContent(result.content);
-  const document = buildDocument(title, source, result, sourceType);
+  const document = buildDocument(title, source, result, sourceType, retrieval);
   return saveThenJournal(steps, { title, source, document, extracted: result, sourceType },
     (savedPath) => verbose(`saved: ${savedPath} (${result.content.length} chars extracted)`));
 }
@@ -396,6 +413,7 @@ export async function ingestTextSource(root: string, input: IngestTextInput): Pr
 
 /** {@link ingestTextSource} over {@link IngestProjectSteps}: THE ONE BODY. Identity, limit, document, then save and journal. */
 export async function ingestTextSourceWith(steps: IngestProjectSteps, input: IngestTextInput): Promise<IngestResult> {
+  await steps.assertReady?.();
   const digest = createHash("sha256")
     .update(`${input.title.length}\n`)
     .update(input.title)

@@ -7,6 +7,7 @@
  */
 
 import { AsyncLocalStorage } from "node:async_hooks";
+import { compilerModelScope, CompilerOperationError } from "../sdk/compiler-model-scope.js";
 import {
   DEFAULT_PROVIDER,
   PROVIDER_MODELS,
@@ -30,6 +31,7 @@ import {
   resolveAtlasCloudBaseURLFromEnv,
 } from "../providers/atlascloud.js";
 import { RuncrateProvider } from "../providers/runcrate.js";
+import { MorseProvider } from "../providers/morse.js";
 import {
   resolveAnthropicAuthFromEnv,
   resolveAnthropicBaseURLFromEnv,
@@ -93,6 +95,8 @@ const SUPPORTED_PROVIDERS: ReadonlySet<string> = new Set(
  * Direct process.env access is acceptable here as this is a system boundary.
  */
 export function buildProvider(providerName: string): LLMProvider {
+  const scope = compilerModelScope();
+  if (scope) return scope.refuse(new CompilerOperationError("ambient_provider_blocked"));
   switch (providerName) {
     case "offline": return new OfflineProvider();
     case "converse": return new ConverseProvider(resolveConverseSettings());
@@ -125,6 +129,8 @@ export function buildProvider(providerName: string): LLMProvider {
       return getAtlasCloudProvider();
     case "runcrate":
       return getRuncrateProvider();
+    case "morse":
+      return getMorseProvider();
     default:
       throw new Error(`Unhandled provider: ${providerName}`);
   }
@@ -136,6 +142,8 @@ export function buildProvider(providerName: string): LLMProvider {
  * `getEmbeddingProvider` from `./embedding-provider.js` instead.
  */
 export function getProvider(): LLMProvider {
+  const scope = compilerModelScope();
+  if (scope) return scope.refuse(new CompilerOperationError("ambient_provider_blocked"));
   return providerOverride.getStore()?.provider ?? buildProvider(getProviderName());
 }
 
@@ -160,6 +168,11 @@ export interface ProviderOverride {
  */
 const providerOverride = new AsyncLocalStorage<ProviderOverride>();
 
+/** A portable host already supplies model authority for this call tree. */
+export function hasProviderOverride(): boolean {
+  return providerOverride.getStore() !== undefined;
+}
+
 /**
  * Run `fn` with `override` answering every model call it makes.
  *
@@ -177,7 +190,7 @@ function readOptionalEnv(name: string): string | undefined {
 }
 
 function getModelForProvider(
-  providerName: "openai" | "ollama" | "minimax" | "copilot" | "atlascloud" | "orcarouter" | "runcrate",
+  providerName: "openai" | "ollama" | "minimax" | "copilot" | "atlascloud" | "orcarouter" | "runcrate" | "morse",
 ): string {
   return process.env.LLMWIKI_MODEL ?? PROVIDER_MODELS[providerName];
 }
@@ -244,6 +257,17 @@ function getRuncrateProvider(): RuncrateProvider {
   return new RuncrateProvider(getModelForProvider("runcrate"), apiKey);
 }
 
+function getMorseProvider(): MorseProvider {
+  const apiKey = readOptionalEnv("MORSE_API_KEY");
+  if (!apiKey) {
+    throw new Error(
+      "Morse provider requires MORSE_API_KEY environment variable.\n" +
+      "  Set it with: export MORSE_API_KEY=your_key",
+    );
+  }
+  return new MorseProvider(getModelForProvider("morse"), apiKey);
+}
+
 function getAnthropicProvider(): AnthropicProvider {
   const model = resolveAnthropicModelFromEnv() ?? PROVIDER_MODELS.anthropic;
   const baseURL = resolveAnthropicBaseURLFromEnv();
@@ -277,6 +301,8 @@ function getProviderName(): string {
 
 /** Expose the resolved provider name for callers that need model lookup. */
 export function getActiveProviderName(): string {
+  const host = compilerModelScope()?.models.chat;
+  if (host) return host.provider;
   return providerOverride.getStore()?.providerName ?? getProviderName();
 }
 
@@ -290,6 +316,8 @@ export function getActiveProviderName(): string {
  * matches what an actual compile call would use.
  */
 export function resolveActiveModelId(): string {
+  const host = compilerModelScope()?.models.chat;
+  if (host) return host.model;
   const scoped = providerOverride.getStore();
   if (scoped) return scoped.modelId;
   const providerName = getProviderName();
@@ -305,6 +333,6 @@ export function resolveActiveModelId(): string {
     return readOptionalEnv("LLMWIKI_MODEL") ?? PROVIDER_MODELS["codex-agent"];
   }
   return getModelForProvider(
-    providerName as "openai" | "ollama" | "minimax" | "copilot" | "atlascloud" | "orcarouter" | "runcrate",
+    providerName as "openai" | "ollama" | "minimax" | "copilot" | "atlascloud" | "orcarouter" | "runcrate" | "morse",
   );
 }
